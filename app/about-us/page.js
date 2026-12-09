@@ -1,12 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { 
-  Users, 
-  Target, 
-  Award, 
-  Briefcase, 
-  BookOpen, 
+import {
+  Users,
+  Target,
+  Award,
+  Briefcase,
+  BookOpen,
   Rocket,
   Sparkles,
   HeartHandshake,
@@ -115,10 +115,9 @@ const AboutUsPage = () => {
                 onClick={() => setActiveTab(key)}
                 className={`
                   flex-1 py-4 px-6 flex items-center justify-center gap-2.5 text-sm font-semibold transition-all duration-200 border-b-2 sm:border-b-0
-                  ${
-                    isActive
-                      ? 'bg-white dark:bg-slate-900/80 text-cyan-600 dark:text-cyan-400 border-cyan-500 sm:border-b-2 sm:border-cyan-500 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-white/5 border-transparent'
+                  ${isActive
+                    ? 'bg-white dark:bg-slate-900/80 text-cyan-600 dark:text-cyan-400 border-cyan-500 sm:border-b-2 sm:border-cyan-500 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-white/5 border-transparent'
                   }
                 `}
               >

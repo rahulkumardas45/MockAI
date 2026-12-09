@@ -25,7 +25,7 @@ import Webcam from "react-webcam";
 import { toast } from "sonner";
 import { motion } from "framer-motion";
 
-function Interview({ params }) {
+export default function Interview({ params }) {
   const [interviewData, setInterviewData] = useState(null);
   const [webCamEnabled, setWebCamEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -278,4 +278,3 @@ function Interview({ params }) {
   );
 }
 
-export default Interview;

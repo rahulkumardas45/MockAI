@@ -1,18 +1,16 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import React, { useEffect, useState, useRef } from "react";
-import { 
-  Mic, 
-  MicOff, 
-  StopCircle, 
-  Loader2, 
-  Camera, 
-  CameraOff, 
-  Save, 
-  Sparkles, 
-  CheckCircle,
-  Radio
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Mic,
+  CameraOff,
+  StopCircle,
+  Loader2,
+  Radio,
+  Video,
+  Headphones,
+  CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { chatSession } from "@/utils/GeminiAIModal";
@@ -20,12 +18,15 @@ import { db } from "@/utils/db";
 import { UserAnswer } from "@/utils/schema";
 import { useUser } from "@clerk/nextjs";
 import moment from "moment";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 
-const RecordAnswerSection = ({ 
-  mockInterviewQuestion, 
-  activeQuestionIndex, 
-  interviewData, 
+const AI_INTERVIEWER_IMAGE =
+  "https://www.whiteroomstudio.com.sg/wordpress/wp-content/uploads/2021/10/professional-headshot-photography-linkedin-singapore-5.jpeg";
+
+const RecordAnswerSection = ({
+  mockInterviewQuestion = [],
+  activeQuestionIndex = 0,
+  interviewData,
   onAnswerSave,
 }) => {
   const [userAnswer, setUserAnswer] = useState("");
@@ -33,123 +34,238 @@ const RecordAnswerSection = ({
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [webcamEnabled, setWebcamEnabled] = useState(false);
+
   const recognitionRef = useRef(null);
   const webcamRef = useRef(null);
+  const webcamStreamRef = useRef(null);
 
+  // Clear the transcript when the question changes.
   useEffect(() => {
-    // Reset answer input when moving between questions
     setUserAnswer("");
   }, [activeQuestionIndex]);
 
+  // Initialize speech recognition once.
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (SpeechRecognition) {
-        recognitionRef.current = new SpeechRecognition();
-        const recognition = recognitionRef.current;
+    if (typeof window === "undefined") return undefined;
 
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = 'en-US';
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
 
-        recognition.onresult = (event) => {
-          let currentTranscript = '';
-          for (let i = event.resultIndex; i < event.results.length; ++i) {
-            if (event.results[i].isFinal) {
-              currentTranscript += event.results[i][0].transcript + ' ';
-            }
-          }
-
-          if (currentTranscript.trim()) {
-            setUserAnswer(prev => (prev + ' ' + currentTranscript).trim());
-          }
-        };
-
-        recognition.onerror = (event) => {
-          console.warn("Speech recognition error:", event.error);
-          if (event.error === 'not-allowed') {
-            toast.error("Microphone access denied. Please allow mic permissions in your browser.");
-          }
-          setIsRecording(false);
-        };
-
-        recognition.onend = () => {
-          setIsRecording(false);
-        };
-      }
+    if (!SpeechRecognition) {
+      recognitionRef.current = null;
+      return undefined;
     }
 
+    const recognition = new SpeechRecognition();
+
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+
+    recognition.onstart = () => {
+      setIsRecording(true);
+    };
+
+    recognition.onresult = (event) => {
+      let finalTranscript = "";
+
+      for (
+        let i = event.resultIndex;
+        i < event.results.length;
+        i += 1
+      ) {
+        if (event.results[i].isFinal) {
+          finalTranscript += `${event.results[i][0].transcript} `;
+        }
+      }
+
+      if (finalTranscript.trim()) {
+        setUserAnswer((previous) =>
+          `${previous} ${finalTranscript}`.trim()
+        );
+      }
+    };
+
+    recognition.onerror = (event) => {
+      console.warn("Speech recognition error:", event.error);
+
+      if (
+        event.error === "not-allowed" ||
+        event.error === "service-not-allowed"
+      ) {
+        toast.error(
+          "Microphone access denied. Please allow microphone permission."
+        );
+      } else if (
+        event.error !== "no-speech" &&
+        event.error !== "aborted"
+      ) {
+        toast.error(
+          "Speech recognition stopped. You can type your answer instead."
+        );
+      }
+
+      setIsRecording(false);
+    };
+
+    recognition.onend = () => {
+      setIsRecording(false);
+    };
+
+    recognitionRef.current = recognition;
+
     return () => {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (e) {}
+      recognition.onstart = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+
+      try {
+        recognition.stop();
+      } catch (error) {
+        // Recognition may already be stopped.
       }
     };
   }, []);
 
+  // Attach the camera stream after the video element has rendered.
+  useEffect(() => {
+    if (
+      webcamEnabled &&
+      webcamRef.current &&
+      webcamStreamRef.current
+    ) {
+      webcamRef.current.srcObject = webcamStreamRef.current;
+    }
+  }, [webcamEnabled]);
+
+  // Release camera resources when the component unmounts.
+  useEffect(() => {
+    return () => {
+      webcamStreamRef.current
+        ?.getTracks()
+        .forEach((track) => track.stop());
+
+      webcamStreamRef.current = null;
+    };
+  }, []);
+
+  // Enable the candidate's webcam.
   const EnableWebcam = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error(
+        "Camera access is not supported in this browser."
+      );
+      return;
+    }
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      if (webcamRef.current) {
-        webcamRef.current.srcObject = stream;
-      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false,
+      });
+
+      webcamStreamRef.current = stream;
       setWebcamEnabled(true);
-      toast.success("Camera enabled");
+
+      toast.success("Camera enabled.");
     } catch (error) {
-      toast.error("Failed to enable webcam. Please verify permissions.");
       console.error("Webcam error:", error);
+
+      toast.error(
+        "Could not access the camera. Check your browser permissions."
+      );
     }
   };
 
+  // Disable the candidate's webcam.
   const DisableWebcam = () => {
-    const tracks = webcamRef.current?.srcObject?.getTracks();
-    tracks?.forEach(track => track.stop());
+    webcamStreamRef.current
+      ?.getTracks()
+      .forEach((track) => track.stop());
+
+    webcamStreamRef.current = null;
+
     if (webcamRef.current) {
       webcamRef.current.srcObject = null;
     }
+
     setWebcamEnabled(false);
+    toast.info("Camera disabled.");
   };
 
+  // Start or stop voice recording.
   const StartStopRecording = () => {
-    if (!recognitionRef.current) {
-      toast.error("Speech-to-text not supported in this browser. You can type your answer directly.");
+    const recognition = recognitionRef.current;
+
+    if (!recognition) {
+      toast.error(
+        "Speech-to-text is not supported in this browser. You can type your answer instead."
+      );
       return;
     }
 
     if (isRecording) {
       try {
-        recognitionRef.current.stop();
-      } catch (e) {}
-      setIsRecording(false);
-      toast.info("Microphone stopped");
-    } else {
-      try {
-        recognitionRef.current.start();
-        setIsRecording(true);
-        toast.info("Listening... Speak your answer clearly");
-      } catch (e) {
-        console.error("Start recording error:", e);
-        setIsRecording(false);
+        recognition.stop();
+      } catch (error) {
+        console.warn("Could not stop recognition:", error);
       }
+
+      setIsRecording(false);
+      toast.info("Recording stopped.");
+      return;
+    }
+
+    try {
+      recognition.start();
+      setIsRecording(true);
+      toast.info("Listening... Speak clearly.");
+    } catch (error) {
+      console.error("Could not start recording:", error);
+
+      toast.error(
+        "Recording could not start. Please try again."
+      );
+
+      setIsRecording(false);
     }
   };
 
+  // Evaluate the answer with Gemini and save it to the database.
   const UpdateUserAnswer = async () => {
-    if (!userAnswer.trim()) {
-      toast.error("Please provide or speak your answer before submitting");
+    const answerText = userAnswer.trim();
+
+    if (!answerText) {
+      toast.error(
+        "Please speak or type an answer before submitting."
+      );
       return;
+    }
+
+    if (isRecording && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (error) {
+        // Recognition may already have stopped.
+      }
+
+      setIsRecording(false);
     }
 
     setLoading(true);
 
     try {
-      const currentQ = mockInterviewQuestion?.[activeQuestionIndex]?.question || "";
-      const modelA = mockInterviewQuestion?.[activeQuestionIndex]?.answer || "";
+      const currentQ =
+        mockInterviewQuestion?.[activeQuestionIndex]?.question || "";
 
-      const feedbackPrompt = `You are a senior technical interviewer. 
+      const modelA =
+        mockInterviewQuestion?.[activeQuestionIndex]?.answer || "";
+
+      const feedbackPrompt = `You are a senior technical interviewer.
+
 Question: "${currentQ}"
-Candidate Answer: "${userAnswer}"
+Candidate Answer: "${answerText}"
 Ideal Model Answer: "${modelA}"
 
 Evaluate the answer. Return strictly a JSON object formatted as:
@@ -157,195 +273,334 @@ Evaluate the answer. Return strictly a JSON object formatted as:
   "rating": <number from 1 to 10>,
   "feedback": "<2-3 constructive sentences covering strengths, technical accuracy, and specific areas for improvement>"
 }`;
-      
+
       const result = await chatSession.sendMessage(feedbackPrompt);
       const rawText = await result.response.text();
-      const cleaned = rawText.replace(/```json\n?|```/g, '').trim();
-      let JsonfeedbackResp = {};
+
+      const cleaned = rawText
+        .replace(/```\s*json\s*/gi, "")
+        .replace(/```/g, "")
+        .trim();
+
+      let jsonFeedbackResp = {};
+
       try {
-        JsonfeedbackResp = JSON.parse(cleaned);
-      } catch (pe) {
+        jsonFeedbackResp = JSON.parse(cleaned);
+      } catch (parseError) {
         const match = cleaned.match(/\{[\s\S]*\}/);
+
         if (match) {
-          JsonfeedbackResp = JSON.parse(match[0]);
+          try {
+            jsonFeedbackResp = JSON.parse(match[0]);
+          } catch (nestedParseError) {
+            console.warn(
+              "Could not parse AI feedback JSON:",
+              nestedParseError
+            );
+          }
         }
       }
+
+      const parsedRating = Number(jsonFeedbackResp?.rating);
+
+      const rating = Number.isFinite(parsedRating)
+        ? Math.min(10, Math.max(1, parsedRating))
+        : 7;
 
       const answerRecord = {
         mockIdRef: interviewData?.mockId || "",
         question: currentQ,
         correctAns: modelA,
-        userAns: userAnswer,
-        feedback: JsonfeedbackResp?.feedback || "Answer recorded. Review in final analytics.",
-        rating: (JsonfeedbackResp?.rating || 7).toString(),
-        userEmail: user?.primaryEmailAddress?.emailAddress || "anonymous",
+        userAns: answerText,
+        feedback:
+          jsonFeedbackResp?.feedback ||
+          "Your answer was recorded. Review your final interview analytics for detailed feedback.",
+        rating: String(rating),
+        userEmail:
+          user?.primaryEmailAddress?.emailAddress || "anonymous",
         createdAt: moment().format("DD-MM-YYYY"),
       };
 
       await db.insert(UserAnswer).values(answerRecord);
 
-      toast.success("Answer scored and recorded successfully!");
-      
-      if (isRecording && recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (e) {}
-        setIsRecording(false);
-      }
+      toast.success(
+        "Answer evaluated and saved successfully!"
+      );
 
       setUserAnswer("");
       onAnswerSave?.(answerRecord);
-
     } catch (error) {
-      toast.error("Failed to evaluate answer. Saved locally.");
       console.error("Answer save error:", error);
+
+      toast.error(
+        "Could not evaluate or save your answer. Please try again."
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="glass-panel rounded-3xl p-6 sm:p-7 space-y-5 flex flex-col justify-between h-full relative overflow-hidden">
-      {/* Loading Overlay */}
-      {loading && (
-        <div className="absolute inset-0 bg-slate-900/80 backdrop-blur-md z-30 flex flex-col items-center justify-center p-6 text-center space-y-4">
-          <div className="relative">
+    <div className="glass-panel relative flex h-full min-h-[640px] flex-col justify-between gap-5 overflow-hidden rounded-3xl border border-slate-200/70 p-4 dark:border-white/10 sm:p-6">
+      {/* AI evaluation loading overlay */}
+      <AnimatePresence>
+        {loading && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="absolute inset-0 z-30 flex flex-col items-center justify-center space-y-4 bg-slate-950/85 p-6 text-center backdrop-blur-md"
+          >
             <Loader2 className="h-12 w-12 animate-spin text-cyan-400" />
-            <div className="absolute -inset-2 bg-cyan-500/20 rounded-full blur-lg animate-pulse" />
-          </div>
-          <div className="space-y-1">
-            <h4 className="text-base font-bold text-white">AI is Evaluating Your Answer...</h4>
-            <p className="text-xs text-slate-400">Comparing against ideal concepts & calculating score</p>
-          </div>
-        </div>
-      )}
 
-      <div className="space-y-4">
-        {/* Top Bar: Camera & Mic Controls */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Live Response Console
-            </span>
-            {isRecording && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-500/10 text-red-500 border border-red-500/20 animate-pulse">
-                <Radio className="w-3 h-3 animate-ping" />
-                <span>Recording Live</span>
+            <div>
+              <h3 className="font-bold text-white">
+                AI is evaluating your answer...
+              </h3>
+
+              <p className="mt-1 text-sm text-slate-300">
+                Reviewing your response and preparing feedback.
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="space-y-5">
+        {/* AI interviewer avatar */}
+        <section className="relative overflow-hidden rounded-2xl border border-cyan-500/20 bg-gradient-to-br from-slate-100 via-white to-cyan-50 p-4 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/70 sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/20 bg-cyan-500/10 text-cyan-600 dark:text-cyan-300">
+                <Headphones className="h-5 w-5" />
               </span>
-            )}
+
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  AI Interviewer
+                </p>
+
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Live interview assistant
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={
+                webcamEnabled ? DisableWebcam : EnableWebcam
+              }
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white/70 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-cyan-500/40 hover:text-cyan-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:text-cyan-300"
+              aria-pressed={webcamEnabled}
+            >
+              {webcamEnabled ? (
+                <>
+                  <CameraOff className="h-4 w-4 text-red-400" />
+                  Hide camera
+                </>
+              ) : (
+                <>
+                  <Video className="h-4 w-4 text-cyan-500" />
+                  Show camera
+                </>
+              )}
+            </button>
           </div>
 
-          <button
-            onClick={webcamEnabled ? DisableWebcam : EnableWebcam}
-            className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-cyan-500 transition-colors"
-          >
-            {webcamEnabled ? (
-              <>
-                <CameraOff size={14} className="text-red-500" />
-                <span>Hide Video</span>
-              </>
-            ) : (
-              <>
-                <Camera size={14} className="text-cyan-500" />
-                <span>Show Video</span>
-              </>
-            )}
-          </button>
-        </div>
+          <div className="mt-5 grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_132px]">
+            <div className="space-y-3">
+              <span className="inline-flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
 
-        {/* Video Preview PIP Box (shown if enabled) */}
-        {webcamEnabled && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            className="w-full aspect-video sm:aspect-[21/9] rounded-2xl bg-black/80 overflow-hidden relative border border-white/10 shadow-inner flex items-center justify-center"
-          >
-            <video 
-              ref={webcamRef} 
-              autoPlay 
-              playsInline 
-              muted 
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-lg bg-black/60 backdrop-blur-md text-[10px] font-mono text-cyan-400 border border-white/10 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Candidate Camera PIP
+                {isRecording
+                  ? "Listening to your answer"
+                  : "Session ready"}
+              </span>
+
+              <h3 className="text-lg font-bold leading-snug text-slate-900 dark:text-white sm:text-xl">
+                {isRecording
+                  ? "I'm listening. Take your time."
+                  : "Whenever you're ready, let's begin."}
+              </h3>
+
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Speak clearly to record your answer, or type it
+                below. Your response will be evaluated when you
+                submit it.
+              </p>
+
+              {/* Animated voice indicator */}
+              <div
+                className="flex items-center gap-1.5 pt-1"
+                aria-label={
+                  isRecording
+                    ? "Audio recording active"
+                    : "Audio recording inactive"
+                }
+              >
+                {[0, 1, 2, 3, 4, 5, 6].map((bar) => (
+                  <motion.span
+                    key={bar}
+                    className="w-1.5 rounded-full bg-gradient-to-t from-cyan-500 to-violet-500"
+                    animate={
+                      isRecording
+                        ? {
+                          height: [
+                            5,
+                            15 + (bar % 3) * 4,
+                            7,
+                            21,
+                            5,
+                          ],
+                        }
+                        : { height: 5 }
+                    }
+                    transition={{
+                      duration: 0.8,
+                      repeat: isRecording ? Infinity : 0,
+                      delay: bar * 0.07,
+                    }}
+                  />
+                ))}
+
+                <span className="ml-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  {isRecording ? "Recording" : "Voice assisted"}
+                </span>
+              </div>
             </div>
-          </motion.div>
-        )}
 
-        {/* Voice Equalizer Visualizer */}
-        {isRecording && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="p-4 rounded-2xl glass-card border-cyan-500/30 flex flex-col items-center justify-center space-y-2 bg-gradient-to-r from-cyan-500/10 via-indigo-500/10 to-purple-500/10"
-          >
-            <div className="flex items-center gap-1.5 h-8">
-              {[1, 2, 3, 4, 5, 6, 7].map((bar) => (
-                <span
-                  key={bar}
-                  className="soundwave-bar w-1.5 bg-gradient-to-t from-cyan-500 to-purple-500 rounded-full"
+            <div className="mx-auto w-full max-w-[150px] sm:max-w-none">
+              <div className="relative aspect-[4/5] overflow-hidden rounded-2xl border border-white/20 bg-slate-200 shadow-lg shadow-slate-950/10 dark:bg-slate-800">
+                <img
+                  src={AI_INTERVIEWER_IMAGE}
+                  alt="AI interviewer avatar"
+                  className="h-full w-full object-cover object-center"
+                  loading="lazy"
                 />
-              ))}
-            </div>
-            <span className="text-[11px] font-medium text-cyan-600 dark:text-cyan-400 tracking-wide">
-              Listening to your answer in real time... Speak clearly
-            </span>
-          </motion.div>
-        )}
 
-        {/* Transcript / Answer Text Area */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Your Response (Speech / Typed)</span>
-            <span>{userAnswer.length} characters</span>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 to-transparent px-3 pb-3 pt-8">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-white">
+                    AI Interviewer
+                  </p>
+
+                  <p className="mt-0.5 text-[10px] text-slate-200">
+                    {isRecording
+                      ? "Listening now"
+                      : "Ready to listen"}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
+        </section>
+
+        {/* Candidate webcam preview */}
+        <AnimatePresence>
+          {webcamEnabled && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black"
+            >
+              <video
+                ref={webcamRef}
+                autoPlay
+                playsInline
+                muted
+                className="h-full w-full object-cover"
+              />
+
+              <div className="absolute bottom-3 left-3 inline-flex items-center gap-2 rounded-lg border border-white/10 bg-black/60 px-2.5 py-1.5 text-[10px] font-semibold text-white backdrop-blur">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Your camera preview
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Recording status */}
+        <AnimatePresence>
+          {isRecording && (
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-300"
+            >
+              <Radio className="h-4 w-4 animate-pulse" />
+
+              Recording live — your speech is being transcribed below.
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Typed answer and speech transcript */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <label htmlFor="interview-answer" className="font-medium">
+              Your response (speech or typed)
+            </label>
+
+            <span className="tabular-nums">
+              {userAnswer.length} characters
+            </span>
+          </div>
+
           <textarea
-            className="w-full h-36 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-300 dark:border-white/10 text-slate-900 dark:text-white placeholder-slate-400 text-sm focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 resize-none transition-colors leading-relaxed"
-            placeholder="Click 'Record Answer' to speak or type your answer here..."
+            id="interview-answer"
+            className="min-h-[132px] w-full resize-y rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-sm leading-relaxed text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/15 dark:border-white/10 dark:bg-slate-950/50 dark:text-white dark:placeholder:text-slate-500"
+            placeholder="Click Record answer to speak, or type your answer here..."
             value={userAnswer}
-            onChange={(e) => setUserAnswer(e.target.value)}
+            onChange={(event) => setUserAnswer(event.target.value)}
+            disabled={loading}
           />
         </div>
       </div>
 
-      {/* Buttons: Record & Save Answer */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200 dark:border-white/10">
+      {/* Recording and evaluation controls */}
+      <div className="mt-auto grid grid-cols-1 gap-3 border-t border-slate-200 pt-4 dark:border-white/10 sm:grid-cols-2">
         <Button
+          type="button"
           disabled={loading}
           variant="outline"
           onClick={StartStopRecording}
-          className={`
-            rounded-xl h-12 text-xs font-bold transition-all border
-            ${
-              isRecording
-                ? "bg-red-500/15 border-red-500 text-red-600 dark:text-red-400 shadow-lg shadow-red-500/10"
-                : "border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-200 hover:border-cyan-500"
-            }
-          `}
+          className={`h-12 rounded-xl border text-xs font-bold transition-all ${isRecording
+            ? "border-red-500/40 bg-red-500/10 text-red-600 hover:bg-red-500/15 dark:text-red-300"
+            : "border-slate-200 text-slate-800 hover:border-cyan-500/40 hover:bg-cyan-500/5 dark:border-white/10 dark:text-slate-200"
+            }`}
         >
           {isRecording ? (
-            <span className="flex items-center gap-2">
-              <StopCircle className="w-4 h-4 text-red-500 animate-pulse" />
-              <span>Stop Recording</span>
-            </span>
+            <>
+              <StopCircle className="mr-2 h-4 w-4 text-red-500" />
+              Stop recording
+            </>
           ) : (
-            <span className="flex items-center gap-2">
-              <Mic className="w-4 h-4 text-cyan-500" />
-              <span>Record with Voice (STT)</span>
-            </span>
+            <>
+              <Mic className="mr-2 h-4 w-4 text-cyan-500" />
+              Record answer
+            </>
           )}
         </Button>
 
         <Button
+          type="button"
           onClick={UpdateUserAnswer}
-          disabled={loading || !userAnswer.trim()}
-          className="rounded-xl h-12 text-xs font-bold bg-gradient-to-r from-cyan-500 via-indigo-500 to-purple-600 text-white shadow-lg shadow-cyan-500/20 hover:opacity-95 transition-all"
+          disabled={
+            loading || !userAnswer.trim() || isRecording
+          }
+          className="h-12 rounded-xl bg-gradient-to-r from-cyan-500 via-indigo-500 to-violet-600 text-xs font-bold text-white shadow-lg shadow-cyan-500/15 transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Sparkles className="w-4 h-4 mr-1.5" />
-          <span>Save & Evaluate Answer</span>
+          {loading ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <CheckCircle2 className="mr-2 h-4 w-4" />
+          )}
+
+          {isRecording
+            ? "Stop recording to submit"
+            : "Save & evaluate answer"}
         </Button>
       </div>
     </div>

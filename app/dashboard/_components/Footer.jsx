@@ -24,15 +24,6 @@ const Footer = () => {
             <p className="text-slate-600 dark:text-slate-400 text-sm max-w-md leading-relaxed">
               Empowering engineers and job seekers with cutting-edge Gemini AI interview simulations, live speech scoring, and comprehensive feedback to ace competitive interviews.
             </p>
-            <div className="flex items-center gap-2 pt-2 text-xs">
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-mono">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Gemini 1.5 Flash Online
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 font-mono">
-                <Zap className="w-3 h-3" /> Voice STT Enabled
-              </span>
-            </div>
           </div>
 
           {/* Col 2: Navigation */}

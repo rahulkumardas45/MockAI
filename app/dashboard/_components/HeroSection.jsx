@@ -3,17 +3,17 @@
 import React from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
-import { 
-  Sparkles, 
-  Bot, 
-  ArrowRight, 
-  Mic, 
-  ShieldCheck, 
-  CheckCircle2, 
-  Zap, 
-  Play, 
-  Award, 
-  Users, 
+import {
+  Sparkles,
+  Bot,
+  ArrowRight,
+  Mic,
+  ShieldCheck,
+  CheckCircle2,
+  Zap,
+  Play,
+  Award,
+  Users,
   BarChart3,
   FileText
 } from 'lucide-react'
@@ -37,6 +37,8 @@ export default function HeroSection() {
           <span>Next-Gen AI Interview Simulation & ATS Resume Engine</span>
         </motion.div>
 
+
+
         {/* Main Heading */}
         <motion.h1
           initial={{ opacity: 0, y: 25 }}
@@ -44,6 +46,8 @@ export default function HeroSection() {
           transition={{ duration: 0.6, delay: 0.1 }}
           className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight text-slate-900 dark:text-white max-w-5xl mx-auto leading-[1.15]"
         >
+
+
           Ace Your Next Interview with{' '}
           <span className="gradient-text-ai block sm:inline">
             Intelligent AI Coaching
@@ -57,7 +61,7 @@ export default function HeroSection() {
           transition={{ duration: 0.6, delay: 0.2 }}
           className="mt-6 text-lg sm:text-xl text-slate-600 dark:text-slate-300 max-w-3xl mx-auto leading-relaxed font-normal"
         >
-          Experience realistic, real-time mock interviews customized to your job role and tech stack. 
+          Experience realistic, real-time mock interviews customized to your job role and tech stack.
           Audit your resume with our RAG-powered ATS analyzer and unlock deep actionable feedback.
         </motion.p>
 

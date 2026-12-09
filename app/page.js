@@ -243,10 +243,9 @@ export default function HomePage() {
                 onClick={() => setActiveCategory(key)}
                 className={`
                   flex items-center gap-2.5 px-6 py-3 rounded-2xl font-semibold text-sm transition-all duration-300
-                  ${
-                    isActive
-                      ? 'bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-lg shadow-cyan-500/25 scale-105'
-                      : 'glass-card text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:border-cyan-500/40 shadow-sm'
+                  ${isActive
+                    ? 'bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-lg shadow-cyan-500/25 scale-105'
+                    : 'glass-card text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:border-cyan-500/40 shadow-sm'
                   }
                 `}
               >
@@ -286,7 +285,7 @@ export default function HomePage() {
                 RAG-Powered ATS Resume Analyzer & Optimizer
               </h3>
               <p className="text-slate-600 dark:text-slate-300 text-sm sm:text-base leading-relaxed">
-                Before your interview round, ensure your resume makes it past modern Applicant Tracking Systems. 
+                Before your interview round, ensure your resume makes it past modern Applicant Tracking Systems.
                 Our semantic RAG engine parses your resume, benchmarks it against target job descriptions, computes an objective compatibility score (0-100), and rewrites weak bullet points using the STAR method.
               </p>
 

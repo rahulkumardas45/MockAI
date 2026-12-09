@@ -1,7 +1,14 @@
-import { generateAIContent } from "./GeminiAIModal";
+import { ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings } from "@langchain/google-genai";
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
+import { PromptTemplate } from "@langchain/core/prompts";
+import { StringOutputParser } from "@langchain/core/output_parsers";
+import { RunnableSequence } from "@langchain/core/runnables";
+import { generateAIContent } from "./GeminiAIModal.js";
+
+const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || "";
 
 /**
- * Clean and normalize text strings
+ * Clean and normalize raw text strings
  */
 export function normalizeText(text) {
   if (!text) return "";
@@ -13,70 +20,57 @@ export function normalizeText(text) {
 }
 
 /**
- * Semantic section chunking for resumes
+ * In-Memory Vector Store implementation with Cosine Similarity Matching
  */
-export function chunkResumeSections(rawText) {
-  const normalized = normalizeText(rawText);
-  const lines = normalized.split("\n");
-
-  const sections = {
-    header: [],
-    summary: [],
-    skills: [],
-    experience: [],
-    projects: [],
-    education: [],
-    certifications: [],
-    other: [],
-  };
-
-  let currentSection = "header";
-
-  const sectionKeywords = {
-    summary: /^(professional\s+)?summary|profile|about\s+me|objective/i,
-    skills: /^technical\s+skills|skills|core\s+competencies|technologies|proficiencies/i,
-    experience: /^(work|professional|employment)\s+experience|experience|employment\s+history/i,
-    projects: /^projects|academic\s+projects|personal\s+projects/i,
-    education: /^education|academic\s+background|qualifications/i,
-    certifications: /^certifications|licenses|courses|awards/i,
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    let matchedSection = null;
-    if (trimmed.length < 40) {
-      for (const [secName, regex] of Object.entries(sectionKeywords)) {
-        if (regex.test(trimmed)) {
-          matchedSection = secName;
-          break;
-        }
-      }
-    }
-
-    if (matchedSection) {
-      currentSection = matchedSection;
-    } else {
-      sections[currentSection].push(trimmed);
-    }
+export class LangChainMemoryVectorStore {
+  constructor(embeddings) {
+    this.embeddings = embeddings;
+    this.vectors = []; // { doc, embedding }
   }
 
-  return {
-    headerText: sections.header.join("\n"),
-    summaryText: sections.summary.join("\n"),
-    skillsText: sections.skills.join("\n"),
-    experienceText: sections.experience.join("\n"),
-    projectsText: sections.projects.join("\n"),
-    educationText: sections.education.join("\n"),
-    certificationsText: sections.certifications.join("\n"),
-    otherText: sections.other.join("\n"),
-    fullText: normalized,
-  };
+  static async fromDocuments(docs, embeddings) {
+    const store = new LangChainMemoryVectorStore(embeddings);
+    const contents = docs.map((d) => d.pageContent);
+    const docEmbeddings = await embeddings.embedDocuments(contents);
+
+    for (let i = 0; i < docs.length; i++) {
+      store.vectors.push({
+        doc: docs[i],
+        embedding: docEmbeddings[i],
+      });
+    }
+    return store;
+  }
+
+  // Calculate Cosine Similarity between vector A and vector B
+  cosineSimilarity(vecA, vecB) {
+    let dotProduct = 0;
+    let normA = 0;
+    let normB = 0;
+    for (let i = 0; i < vecA.length; i++) {
+      dotProduct += vecA[i] * vecB[i];
+      normA += vecA[i] * vecA[i];
+      normB += vecB[i] * vecB[i];
+    }
+    const denominator = Math.sqrt(normA) * Math.sqrt(normB);
+    return denominator === 0 ? 0 : dotProduct / denominator;
+  }
+
+  // Retrieve top-k semantic matches for a query string
+  async similaritySearch(query, k = 4) {
+    const queryEmbedding = await this.embeddings.embedQuery(query);
+    const scored = this.vectors.map((item) => ({
+      doc: item.doc,
+      score: this.cosineSimilarity(queryEmbedding, item.embedding),
+    }));
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, k);
+  }
 }
 
 /**
- * Extract hard keywords and terms from Job Description
+ * Extract technical keywords from Job Description for fast reference
  */
 export function extractJobKeywords(jobDescription) {
   const normalized = normalizeText(jobDescription);
@@ -105,40 +99,71 @@ export function extractJobKeywords(jobDescription) {
 }
 
 /**
- * Main RAG & Gemini ATS Analyzer
+ * End-to-End LangChain RAG Resume & ATS Analyzer
  */
 export async function analyzeResumeWithRAG({ resumeText, jobTitle, jobDescription }) {
-  const resumeChunks = chunkResumeSections(resumeText);
+  const normalizedResume = normalizeText(resumeText);
   const jdData = extractJobKeywords(jobDescription);
 
-  const ragPrompt = `You are a Principal Technical Recruiter and ATS (Applicant Tracking System) Algorithm Expert.
+  let retrievedContext = "";
+  let semanticMatches = [];
+
+  // ==========================================
+  // RAG STEP 1: Document Chunking (LangChain)
+  // ==========================================
+  const textSplitter = new RecursiveCharacterTextSplitter({
+    chunkSize: 350,
+    chunkOverlap: 60,
+  });
+
+  const resumeDocs = await textSplitter.createDocuments(
+    [normalizedResume],
+    [{ title: jobTitle || "Software Engineer", type: "resume" }]
+  );
+
+  // ==========================================
+  // RAG STEP 2 & 3: Embeddings & Vector Store
+  // ==========================================
+  try {
+    const embeddings = new GoogleGenerativeAIEmbeddings({
+      model: "gemini-embedding-001",
+      apiKey: apiKey,
+    });
+
+    const vectorStore = await LangChainMemoryVectorStore.fromDocuments(resumeDocs, embeddings);
+
+    // ==========================================
+    // RAG STEP 4: Semantic Similarity Retrieval
+    // ==========================================
+    semanticMatches = await vectorStore.similaritySearch(jdData.rawJd, 5);
+    retrievedContext = semanticMatches
+      .map((item, idx) => `[Relevant Chunk #${idx + 1} - Similarity: ${(item.score * 100).toFixed(1)}%]:\n${item.doc.pageContent}`)
+      .join("\n\n---\n\n");
+  } catch (vectorErr) {
+    console.warn("Vector Store RAG fallback to direct chunks:", vectorErr?.message || vectorErr);
+    retrievedContext = resumeDocs.slice(0, 6).map((d) => d.pageContent).join("\n\n---\n\n");
+  }
+
+  // ==========================================
+  // RAG STEP 5: Augmented Generation (LCEL Chain)
+  // ==========================================
+  const ragPromptTemplate = PromptTemplate.fromTemplate(`You are a Principal Technical Recruiter and ATS (Applicant Tracking System) Algorithm Expert.
 
 Analyze the candidate's resume against the target Job Description using a rigorous semantic RAG matching framework.
 
 ### TARGET ROLE:
-Title: "${jobTitle || "Software Engineer"}"
+Title: "{jobTitle}"
 Job Description:
 """
-${jdData.rawJd}
+{jobDescription}
 """
 
-### CANDIDATE RESUME CHUNKS:
-- **Technical Skills Section**:
-${resumeChunks.skillsText || "Not explicitly tagged"}
+### RETRIEVED SEMANTIC RESUME CHUNKS (Top Vector Matches):
+{retrievedContext}
 
-- **Work Experience & Impact Section**:
-${resumeChunks.experienceText || "Not explicitly tagged"}
-
-- **Professional Summary**:
-${resumeChunks.summaryText || "Not provided"}
-
-- **Projects & Education**:
-${resumeChunks.projectsText || "Not provided"}
-${resumeChunks.educationText || "Not provided"}
-
-- **Full Resume Text**:
+### CANDIDATE FULL RESUME TEXT:
 """
-${resumeChunks.fullText}
+{fullResume}
 """
 
 ---
@@ -153,22 +178,22 @@ ${resumeChunks.fullText}
 ### REQUIRED OUTPUT FORMAT:
 Return strictly a valid JSON object with NO markdown formatting around it (or clean markdown JSON), following this exact schema:
 
-{
+{{
   "ats_score": 82,
   "match_tier": "Strong Match",
-  "score_breakdown": {
+  "score_breakdown": {{
     "keyword_match": 85,
     "experience_relevance": 80,
     "skills_alignment": 88,
     "ats_formatting_score": 90,
     "quantified_impact_score": 70
-  },
+  }},
   "executive_summary": "Comprehensive evaluation summary of the candidate's fit.",
   "matched_keywords": [
-    { "name": "React", "category": "Hard Skill", "frequency": 4 }
+    {{ "name": "React", "category": "Hard Skill", "frequency": 4 }}
   ],
   "missing_keywords": [
-    { "name": "Docker", "category": "Tool", "priority": "High", "suggestion": "Highlight containerization in project descriptions." }
+    {{ "name": "Docker", "category": "Tool", "priority": "High", "suggestion": "Highlight containerization in project descriptions." }}
   ],
   "strengths": [
     "Strong demonstrated experience in full stack JavaScript.",
@@ -179,38 +204,69 @@ Return strictly a valid JSON object with NO markdown formatting around it (or cl
     "Could quantify project achievements with more metrics."
   ],
   "bullet_point_improvements": [
-    {
+    {{
       "original": "Worked on web applications using React and Node.",
       "improved": "Architected and delivered 4 high-traffic web applications using React and Node.js, improving page load speed by 35% for 50K+ MAU.",
       "reason": "Includes quantifiable metrics, action verbs, and business impact."
-    }
+    }}
   ],
-  "section_feedback": {
+  "section_feedback": {{
     "summary": "Tailor the summary to mention the specific target role.",
     "skills": "Organize skills into categories (Languages, Frameworks, Cloud, Databases).",
     "experience": "Add more metric-driven accomplishments using the STAR technique.",
     "formatting": "Standard headers and clean hierarchy detected."
-  },
+  }},
   "ats_compliance_checklist": [
-    { "check": "Standard Section Headings", "passed": true, "tip": "Use clear headers like Experience, Skills, Education" },
-    { "check": "Contact Details & Links", "passed": true, "tip": "Include LinkedIn, GitHub, Email, Phone" },
-    { "check": "Quantified Metrics (%, $, Numbers)", "passed": false, "tip": "Add measurable outcomes to your projects" },
-    { "check": "Job Title Alignment", "passed": true, "tip": "Mirror target job title in resume profile" },
-    { "check": "ATS-Friendly Layout", "passed": true, "tip": "Avoid multi-column graphics and complex tables" }
+    {{ "check": "Standard Section Headings", "passed": true, "tip": "Use clear headers like Experience, Skills, Education" }},
+    {{ "check": "Contact Details & Links", "passed": true, "tip": "Include LinkedIn, GitHub, Email, Phone" }},
+    {{ "check": "Quantified Metrics (%, $, Numbers)", "passed": false, "tip": "Add measurable outcomes to your projects" }},
+    {{ "check": "Job Title Alignment", "passed": true, "tip": "Mirror target job title in resume profile" }},
+    {{ "check": "ATS-Friendly Layout", "passed": true, "tip": "Avoid multi-column graphics and complex tables" }}
   ],
   "ats_tips": [
     "Use standard sans-serif fonts and clear section titles.",
     "Mirror 70%+ of the core technical keywords in the JD within context.",
     "Quantify at least 3 bullet points with percentages or numerical impact."
   ]
-}`;
+}}`);
 
-  // generate response from ai model
-  const responseText = await generateAIContent(ragPrompt, {
-    temperature: 0.2,
-    responseMimeType: "application/json",
-  });
+  let responseText = "";
 
+  try {
+    const chatModel = new ChatGoogleGenerativeAI({
+      model: "gemini-2.5-flash",
+      apiKey: apiKey,
+      temperature: 0.2,
+    });
+
+    const chain = RunnableSequence.from([
+      ragPromptTemplate,
+      chatModel,
+      new StringOutputParser(),
+    ]);
+
+    responseText = await chain.invoke({
+      jobTitle: jobTitle || "Software Engineer",
+      jobDescription: jdData.rawJd,
+      retrievedContext: retrievedContext,
+      fullResume: normalizedResume,
+    });
+  } catch (langchainErr) {
+    console.warn("LangChain Chat model error, falling back to GeminiAIModal:", langchainErr?.message || langchainErr);
+    const fallbackPrompt = await ragPromptTemplate.format({
+      jobTitle: jobTitle || "Software Engineer",
+      jobDescription: jdData.rawJd,
+      retrievedContext: retrievedContext,
+      fullResume: normalizedResume,
+    });
+
+    responseText = await generateAIContent(fallbackPrompt, {
+      temperature: 0.2,
+      responseMimeType: "application/json",
+    });
+  }
+
+  // Parse JSON response
   const cleaned = responseText.replace(/```json\n?|```/g, "").trim();
   let parsed;
   try {
@@ -228,12 +284,19 @@ Return strictly a valid JSON object with NO markdown formatting around it (or cl
     }
   }
 
-  // Ensure default safety fallbacks
+  // Safety fallback defaults
   if (typeof parsed.ats_score !== "number") {
     parsed.ats_score = 75;
   }
   if (!parsed.match_tier) {
-    parsed.match_tier = parsed.ats_score >= 80 ? "Top Tier Match" : parsed.ats_score >= 65 ? "Strong Match" : parsed.ats_score >= 45 ? "Moderate Match" : "Needs Optimization";
+    parsed.match_tier =
+      parsed.ats_score >= 80
+        ? "Top Tier Match"
+        : parsed.ats_score >= 65
+        ? "Strong Match"
+        : parsed.ats_score >= 45
+        ? "Moderate Match"
+        : "Needs Optimization";
   }
   if (!parsed.score_breakdown) {
     parsed.score_breakdown = {
