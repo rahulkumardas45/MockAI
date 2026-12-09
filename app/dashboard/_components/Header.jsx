@@ -105,9 +105,6 @@ function Header() {
             <div className="flex flex-col">
               <span className="text-xl font-black tracking-tight text-slate-950 dark:text-white group-hover:opacity-85 transition-opacity">
                 MockAI
-                <span className="bg-gradient-to-r from-cyan-500 via-indigo-500 to-purple-500 bg-clip-text text-transparent font-mono text-sm ml-0.5">
-                  .live
-                </span>
               </span>
 
               <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold tracking-[0.16em] uppercase -mt-0.5 hidden sm:block">
